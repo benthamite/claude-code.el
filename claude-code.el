@@ -113,6 +113,34 @@ This must be set to the path of your Claude sandbox binary before use."
   :type '(choice (const :tag "Not configured" nil) string)
   :group 'claude-code)
 
+(defcustom claude-code-hinted-chords
+  '(("C-x y" . "y")
+    ("C-x o" . "o")
+    ("C-x r" . "r")
+    ("C-x C-r" . "ctrl+r")
+    ("C-x a" . "a")
+    ("C-x p" . "p")
+    ("C-x C-p" . "ctrl+p")
+    ("C-x RET" . "enter")
+    ("C-x TAB" . "tab")
+    ("C-x c" . "c")
+    ("C-x f" . "f")
+    ("C-x s" . "s")
+    ("C-x x" . "x"))
+  "Shortcuts sent to Claude while Claude shows a hint for them.
+
+Each element is a cons cell (KEY . NAME).  KEY is the Emacs key sequence,
+in `kbd' syntax, and NAME is how Claude writes the part after \"ctrl+x\",
+as in \"ctrl+x y to allow for this session\".  While such a hint is on the
+screen of a Claude buffer, KEY goes to Claude; the rest of the time it
+keeps its usual Emacs binding.  \`C-x o' asks for confirmation first,
+since it is also the key for `other-window'.
+
+Changes apply to Claude buffers created afterwards."
+  :type '(alist :key-type (string :tag "Emacs key")
+                :value-type (string :tag "Name in Claude's hint"))
+  :group 'claude-code)
+
 (defcustom claude-code-newline-keybinding-style 'newline-on-shift-return
   "Key binding style for entering newlines and sending messages.
 
@@ -727,8 +755,8 @@ _BACKEND is the terminal backend type (should be \\='eat)."
     ;; C-g for escape
     (define-key map (kbd "C-g") #'claude-code-send-escape)
 
-    ;; C-x C-s for Claude's "send now" (Emacs otherwise keeps C-x)
-    (define-key map (kbd "C-x C-s") #'claude-code-send-now)
+    ;; Claude's ctrl+x shortcuts (Emacs otherwise keeps C-x)
+    (claude-code--define-chords map)
 
     ;; Configure key bindings based on user preference
     (pcase claude-code-newline-keybinding-style
@@ -944,8 +972,8 @@ _BACKEND is the terminal backend type (should be \\='vterm)."
     ;; C-g for escape
     (define-key map (kbd "C-g") #'claude-code--vterm-send-escape)
 
-    ;; C-x C-s for Claude's "send now" (Emacs otherwise keeps C-x)
-    (define-key map (kbd "C-x C-s") #'claude-code-send-now)
+    ;; Claude's ctrl+x shortcuts (Emacs otherwise keeps C-x)
+    (claude-code--define-chords map)
 
     (pcase claude-code-newline-keybinding-style
       ('newline-on-shift-return
@@ -1103,8 +1131,8 @@ _BACKEND is the terminal backend type (should be \\='ghostel)."
     ;; C-g for escape
     (define-key map (kbd "C-g") #'claude-code--ghostel-send-escape)
 
-    ;; C-x C-s for Claude's "send now" (Emacs otherwise keeps C-x)
-    (define-key map (kbd "C-x C-s") #'claude-code-send-now)
+    ;; Claude's ctrl+x shortcuts (Emacs otherwise keeps C-x)
+    (claude-code--define-chords map)
 
     ;; Configure key bindings based on user preference
     (pcase claude-code-newline-keybinding-style
@@ -1139,6 +1167,59 @@ is found."
          ,@body
          (display-buffer claude-code-buffer))
      (claude-code--show-not-running-message)))
+
+;;;;; Claude's ctrl+x shortcuts
+(defun claude-code--define-chords (map)
+  "Bind Claude Code's ctrl+x shortcuts in MAP.
+
+Emacs reserves ctrl+x as a prefix key, so the terminal backends never
+forward it.  The shortcuts in `claude-code-hinted-chords' reach Claude
+only while Claude shows their hint; see that option."
+  (define-key map (kbd "C-x C-s") #'claude-code-send-now)
+  (define-key map (kbd "C-x C-e") #'claude-code-edit-externally)
+  (pcase-dolist (`(,key . ,name) claude-code-hinted-chords)
+    (define-key map (kbd key)
+                `(menu-item "" ,(if (equal key "C-x o")
+                                    #'claude-code--send-allow-once
+                                  #'claude-code--send-typed-chord)
+                            :filter ,(lambda (command)
+                                       (when (claude-code--chord-hint-visible-p name)
+                                         command))))))
+
+(defun claude-code--chord-hint-visible-p (name)
+  "Return non-nil if Claude's screen offers the shortcut ctrl+x NAME.
+
+Look for a hint such as \"ctrl+x y to allow\", \"ctrl+x c/f/s to copy\"
+or \"ctrl+x then enter to queue\", possibly wrapped across lines, in the
+last screenful of the current buffer."
+  (let ((space "[ \t\n\u00a0]+")
+        (case-fold-search t))
+    (save-excursion
+      (goto-char (point-max))
+      (forward-line (- (window-body-height)))
+      (re-search-forward
+       (concat "ctrl\\+x" space "\\(?:then" space "\\)?"
+               "\\(?:[a-z]/\\)*" (regexp-quote name) "\\(?:/[a-z]\\)*"
+               space "to\\_>")
+       nil t))))
+
+(defun claude-code--send-typed-chord ()
+  "Send the key sequence that invoked this command to Claude."
+  (interactive)
+  (claude-code--term-send-string claude-code-terminal-backend
+                                 (concat (this-single-command-keys))))
+
+(defun claude-code--send-allow-once ()
+  "Allow the command Claude shows as blocked, once, after confirmation.
+
+Claude's key for this, ctrl+x o, is also the Emacs key for switching
+windows.  Ask first, so that switching windows out of habit does not
+approve a blocked command; if the answer is no, run the Emacs command."
+  (interactive)
+  (if (y-or-n-p "Allow the blocked command once (n switches windows)? ")
+      (claude-code--term-send-string claude-code-terminal-backend "\C-xo")
+    (call-interactively (or (lookup-key (current-global-map) (kbd "C-x o"))
+                            #'other-window))))
 
 (defun claude-code--buffer-p (buffer)
   "Return non-nil if BUFFER is a Claude buffer.
@@ -2151,10 +2232,28 @@ bind it to this command.
 In a Claude buffer, send the key to that buffer; elsewhere, send it to
 the Claude buffer for the current project."
   (interactive)
+  (claude-code--send-key "\C-x\C-s"))
+
+;;;###autoload
+(defun claude-code-edit-externally ()
+  "Send Claude Code's \"external editor\" key to the REPL.
+
+Claude Code opens the current prompt, or the plan it asks you to
+approve, in your editor with ctrl+g.  Claude buffers use that key for
+escape, so they bind this command to ctrl+x ctrl+e, Claude's other key
+for the same action.
+
+In a Claude buffer, send the key to that buffer; elsewhere, send it to
+the Claude buffer for the current project."
+  (interactive)
+  (claude-code--send-key "\C-g"))
+
+(defun claude-code--send-key (key)
+  "Send KEY to the current Claude buffer, or else to the project's."
   (if (claude-code--buffer-p (current-buffer))
-      (claude-code--term-send-string claude-code-terminal-backend "\C-x\C-s")
+      (claude-code--term-send-string claude-code-terminal-backend key)
     (claude-code--with-buffer
-     (claude-code--term-send-string claude-code-terminal-backend "\C-x\C-s"))))
+     (claude-code--term-send-string claude-code-terminal-backend key))))
 
 ;;;###autoload
 (defun claude-code-send-file (file-path)
