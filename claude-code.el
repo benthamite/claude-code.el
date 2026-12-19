@@ -114,27 +114,24 @@ This must be set to the path of your Claude sandbox binary before use."
   :group 'claude-code)
 
 (defcustom claude-code-hinted-chords
-  '(("C-x y" . "y")
-    ("C-x o" . "o")
-    ("C-x r" . "r")
-    ("C-x C-r" . "ctrl+r")
-    ("C-x a" . "a")
-    ("C-x p" . "p")
-    ("C-x C-p" . "ctrl+p")
-    ("C-x RET" . "enter")
-    ("C-x TAB" . "tab")
-    ("C-x c" . "c")
-    ("C-x f" . "f")
-    ("C-x s" . "s")
-    ("C-x x" . "x"))
+  (append (mapcar (lambda (letter)
+                    (cons (format "C-x %c" letter) (string letter)))
+                  (number-sequence ?a ?z))
+          '(("C-x C-r" . "ctrl+r")
+            ("C-x C-p" . "ctrl+p")
+            ("C-x RET" . "enter")
+            ("C-x TAB" . "tab")))
   "Shortcuts sent to Claude while Claude shows a hint for them.
 
 Each element is a cons cell (KEY . NAME).  KEY is the Emacs key sequence,
 in `kbd' syntax, and NAME is how Claude writes the part after \"ctrl+x\",
-as in \"ctrl+x y to allow for this session\".  While such a hint is on the
-screen of a Claude buffer, KEY goes to Claude; the rest of the time it
-keeps its usual Emacs binding.  \`C-x o' asks for confirmation first,
-since it is also the key for `other-window'.
+as in \"ctrl+x y this session\".  While such a hint is on the screen of a
+Claude buffer, KEY goes to Claude; the rest of the time it keeps its
+usual Emacs binding.  \`C-x o' asks for confirmation first, since it is
+also the key for `other-window'.
+
+The default covers every letter, so that a shortcut Claude Code adds
+later works without a change here.
 
 Changes apply to Claude buffers created afterwards."
   :type '(alist :key-type (string :tag "Emacs key")
@@ -1189,9 +1186,10 @@ only while Claude shows their hint; see that option."
 (defun claude-code--chord-hint-visible-p (name)
   "Return non-nil if Claude's screen offers the shortcut ctrl+x NAME.
 
-Look for a hint such as \"ctrl+x y to allow\", \"ctrl+x c/f/s to copy\"
-or \"ctrl+x then enter to queue\", possibly wrapped across lines, in the
-last screenful of the current buffer."
+Look in the last screenful of the current buffer for the key itself, as
+in \"ctrl+x y this session\", \"ctrl+x c/f/s to copy\" or \"ctrl+x then
+enter to queue\", possibly wrapped across lines.  Do not rely on the
+words after the key: Claude Code changes them between versions."
   (let ((space "[ \t\n\u00a0]+")
         (case-fold-search t))
     (save-excursion
@@ -1200,7 +1198,7 @@ last screenful of the current buffer."
       (re-search-forward
        (concat "ctrl\\+x" space "\\(?:then" space "\\)?"
                "\\(?:[a-z]/\\)*" (regexp-quote name) "\\(?:/[a-z]\\)*"
-               space "to\\_>")
+               "\\(?:[^[:alnum:]+/_-]\\|\\'\\)")
        nil t))))
 
 (defun claude-code--send-typed-chord ()

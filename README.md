@@ -251,7 +251,7 @@ claude-code.el is designed to support using Claude Code in Emacs using the minib
 
 You can type `C-g` as an alternative to escape, and `C-x C-s` to send a queued message now (Claude Code's "send now" key, which Emacs would otherwise treat as `save-buffer`). `C-x C-e` opens the prompt, or a plan awaiting approval, in your external editor (Claude Code's `ctrl+g`).
 
-Other `ctrl+x` shortcuts work while Claude Code shows a hint for them, such as "ctrl+x y to allow for this session and retry" under a command blocked by auto mode. The rest of the time those keys keep their Emacs bindings. `C-x o` ("allow once") asks for confirmation first, because it is also the Emacs key for switching windows. Customize `claude-code-hinted-chords` to change which shortcuts are forwarded.
+Other `ctrl+x` shortcuts work while Claude Code shows a hint for them, such as "ctrl+x y this session · ctrl+x o once · ctrl+x d deny" under a command blocked by auto mode. The rest of the time those keys keep their Emacs bindings. `C-x o` ("allow once") asks for confirmation first, because it is also the Emacs key for switching windows. Every letter is covered by default; customize `claude-code-hinted-chords` to change which shortcuts are forwarded.
 
 claude-code.el also supports several options for
 entering newlines in the Claude Code session:
